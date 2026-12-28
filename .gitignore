@@ -1,0 +1,10 @@
+# секрети
+.env
+# локальні дані та артефакти запусків
+chroma_data/
+traces/
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
