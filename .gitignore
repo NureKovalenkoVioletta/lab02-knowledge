@@ -2,7 +2,7 @@
 .env
 # локальні дані та артефакти запусків
 chroma_data/
-traces/
+kb-agent/traces/
 # Python
 .venv/
 __pycache__/
