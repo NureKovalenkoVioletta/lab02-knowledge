@@ -1,54 +1,49 @@
-"""Оркестрація: цикл Observe -> Reason -> Validate -> Act -> Update -> Evaluate."""
+"""Цикл агента ЛР 1, у якому середовищем стала база знань (лістинг 1.21).
 
+Від лістингу збережено три ліміти з ЛР 1 (кроки, дії, виклики LLM),
+змінено їх значення під базу знань:
+MAX_STEPS     = 8 (як у лістингу 1.21): порівняння трьох тем потребує трьох
+                пошуків і, можливо, read_note, плюс finish і запас на помилку.
+MAX_ACTIONS   = 6 - дії над базою знань (search_knowledge, read_note):
+                3 пошуки + 1 переформулювання + 2 read_note.
+MAX_LLM_CALLS = 8 - один крок = один виклик LLM, тому збігається з MAX_STEPS.
+"""
 import time
 from collections.abc import Callable
 
-from .environment import list_status_class, lookup_http_status
+from kb.tools import KnowledgeTools
+
 from .errors import DecisionError
 from .reasoning import get_decision
 from .state import AgentState
 from .validator import validate_decision
 
-# Три різні обмеження (п.18):
-# MAX_STEPS     - скільки ітерацій циклу; захищає від зациклення.
-#                 6 = до 3 пошуків (запит типу C) + finish + 2 спроби виправити
-#                 відхилене рішення.
-# MAX_ACTIONS   - скільки дій над середовищем (finish і відхилені рішення
-#                 не рахуються); обмежує вплив агента на зовнішній світ.
-#                 4 = 3 пошуки + 1 запас (наприклад, list_status_class).
-# MAX_LLM_CALLS - скільки звернень до моделі; обмежує вартість і квоту API.
-#                 Зараз один крок = один виклик LLM, тому числа збігаються з
-#                 MAX_STEPS; ліміт стане окремим, щойно на кроці з'являться
-#                 повторні запити (ретраї, самоперевірка).
-MAX_STEPS = 6
-MAX_ACTIONS = 4
-MAX_LLM_CALLS = 6
-
-# Дії, що звертаються до середовища (на них діє MAX_ACTIONS)
-TOOLS: dict[str, Callable[[dict], str]] = {
-    "lookup_http_status": lambda args: lookup_http_status(args["code"]),
-    "list_status_class": lambda args: list_status_class(args["status_class"]),
-}
+MAX_STEPS = 8
+MAX_ACTIONS = 6
+MAX_LLM_CALLS = 8
+MAX_OBSERVATION_CHARS = 6000   # довгі спостереження обрізаємо: економія токенів
 
 # Функцію рішень передають параметром: у тестах її замінює сценарій без LLM
 DecideFn = Callable[[str, list[str], int, int], dict]
 
 
-def execute_action(decision: dict, state: AgentState, max_actions: int) -> str | None:
-    """Dispatcher: перетворює перевірене рішення на виклик Python-функції."""
-    action = decision["action"]
-    args = decision["arguments"]
+def execute_action(decision: dict, state: AgentState, tools: KnowledgeTools,
+                   max_actions: int = MAX_ACTIONS) -> str | None:
+    """Dispatcher: перевірене рішення -> виклик методу бази знань."""
+    action, args = decision["action"], decision["arguments"]
     if action == "finish":
         state.final_answer = args["answer"]
         state.finished = True
         state.stop_reason = "finish"
         return None
-    if action in TOOLS:
+    if action in ("search_knowledge", "read_note"):
         if state.actions >= max_actions:
             return (f"LIMIT: action budget ({max_actions}) is exhausted; "
                     "call finish with the facts you already have.")
         state.actions += 1
-        return TOOLS[action](args)
+        if action == "search_knowledge":
+            return tools.search_knowledge(args["query"], args.get("tag"))
+        return tools.read_note(args["path"])
     raise DecisionError(f"no handler for action {action!r}")
 
 
@@ -58,19 +53,18 @@ def print_step(record: dict) -> None:
     if record.get("decision_summary"):
         print(f"  DECISION: {record['decision_summary']}")
     if record["observation"] is not None:
-        print(f"  OBSERVATION: {record['observation']}")
+        first = record["observation"].splitlines()[0][:110]
+        print(f"  OBSERVATION: {first} ... ({len(record['observation'])} chars)")
 
 
 def stop(state: AgentState, reason: str, limit: int) -> None:
     state.finished = True
     state.stop_reason = reason
-    state.final_answer = (
-        f"Агент зупинився: вичерпано ліміт {reason} ({limit}) "
-        "без фінальної відповіді."
-    )
+    state.final_answer = (f"Агент зупинився: вичерпано ліміт {reason} ({limit}) "
+                          "без фінальної відповіді.")
 
 
-def run_agent(goal: str, decide: DecideFn = get_decision,
+def run_agent(goal: str, tools: KnowledgeTools, decide: DecideFn = get_decision,
               max_steps: int = MAX_STEPS, max_actions: int = MAX_ACTIONS,
               max_llm_calls: int = MAX_LLM_CALLS) -> AgentState:
     state = AgentState(goal=goal)
@@ -88,10 +82,10 @@ def run_agent(goal: str, decide: DecideFn = get_decision,
         decision: dict | None = None
         started = time.perf_counter()
         try:
-            state.llm_calls += 1                                    # OBSERVE + REASON
+            state.llm_calls += 1                                         # OBSERVE + REASON
             decision = decide(state.goal, state.observations, state.step, max_steps)
-            validate_decision(decision)                             # VALIDATE
-            observation = execute_action(decision, state, max_actions)  # ACT
+            validate_decision(decision)                                  # VALIDATE
+            observation = execute_action(decision, state, tools, max_actions)  # ACT
             record.update(action=decision["action"],
                           arguments=decision["arguments"],
                           decision_summary=decision.get("decision_summary", ""))
@@ -101,10 +95,12 @@ def run_agent(goal: str, decide: DecideFn = get_decision,
             record.update(action="rejected", arguments=None,
                           decision_summary="", rejected=decision)
 
+        if observation is not None and len(observation) > MAX_OBSERVATION_CHARS:
+            observation = observation[:MAX_OBSERVATION_CHARS] + "\n[...truncated]"
         record["observation"] = observation
         record["seconds"] = round(time.perf_counter() - started, 2)
         state.trace.append(record)
         if observation is not None:
-            state.observations.append(observation)                  # UPDATE STATE
+            state.observations.append(observation)                       # UPDATE STATE
         print_step(record)
     return state

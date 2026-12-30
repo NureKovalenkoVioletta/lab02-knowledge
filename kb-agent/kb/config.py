@@ -18,6 +18,8 @@ class KBConfig:
     chunk_chars: int = 1200               # верхня межа розміру фрагмента
     top_k: int = 4                        # скільки фрагментів повертати
     max_distance: float = 0.45            # поріг релевантності, калібрується
+    chroma_host: str | None = None        # п.14: якщо задано, працюємо через сервер Chroma
+    chroma_port: int = 8000
 
 
 def load_config() -> KBConfig:
@@ -35,4 +37,6 @@ def load_config() -> KBConfig:
         embed_dim=int(os.getenv("EMBED_DIM", "768")),
         top_k=int(os.getenv("KB_TOP_K", "4")),
         max_distance=float(os.getenv("KB_MAX_DISTANCE", "0.45")),
+        chroma_host=os.getenv("CHROMA_HOST") or None,
+        chroma_port=int(os.getenv("CHROMA_PORT", "8000")),
     )

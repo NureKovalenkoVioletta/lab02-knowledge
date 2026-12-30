@@ -51,6 +51,7 @@ def build_tools() -> KnowledgeTools:
     from .config import load_config
     from .embedder import GeminiEmbedder
     cfg = load_config()
+    from .store import make_client
     store = KnowledgeStore(GeminiEmbedder(cfg.embed_model, cfg.embed_dim),
-                           cfg.collection, cfg.chroma_path)
+                           cfg.collection, client=make_client(cfg))
     return KnowledgeTools(store, cfg.vault_path, cfg.top_k, cfg.max_distance)

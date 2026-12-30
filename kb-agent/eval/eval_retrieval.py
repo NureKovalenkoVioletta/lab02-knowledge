@@ -45,8 +45,9 @@ def main() -> None:
     parser.add_argument("-k", type=int, default=4)
     args = parser.parse_args()
     cfg = load_config()
+    from kb.store import make_client
     store = KnowledgeStore(GeminiEmbedder(cfg.embed_model, cfg.embed_dim),
-                           cfg.collection, cfg.chroma_path)
+                           cfg.collection, client=make_client(cfg))
     report = evaluate(store, json.loads(SET_PATH.read_text(encoding="utf-8")),
                       args.k, cfg.max_distance)
     for r in report["rows"]:

@@ -1,12 +1,11 @@
 """Guardrail: модель пропонує, програма вирішує."""
-
 from .errors import DecisionError
 
-# Білий список дій і обов'язкових аргументів (action space)
-ALLOWED_ACTIONS: dict[str, set[str]] = {
-    "lookup_http_status": {"code"},
-    "list_status_class": {"status_class"},
-    "finish": {"answer"},
+# Простір дій: обов'язкові й необов'язкові аргументи кожної дії
+ALLOWED_ACTIONS: dict[str, dict[str, set[str]]] = {
+    "search_knowledge": {"required": {"query"}, "optional": {"tag"}},
+    "read_note": {"required": {"path"}, "optional": set()},
+    "finish": {"required": {"answer"}, "optional": set()},
 }
 
 
@@ -17,10 +16,15 @@ def validate_decision(decision: dict) -> None:
     arguments = decision.get("arguments")
     if not isinstance(arguments, dict):
         raise DecisionError("arguments must be a JSON object")
-    missing = ALLOWED_ACTIONS[action] - arguments.keys()
+    spec = ALLOWED_ACTIONS[action]
+    missing = spec["required"] - arguments.keys()
     if missing:
         raise DecisionError(f"missing arguments for {action}: {sorted(missing)}")
-    for key in ALLOWED_ACTIONS[action]:
-        value = arguments[key]
+    extra = arguments.keys() - spec["required"] - spec["optional"]
+    if extra:
+        raise DecisionError(f"unexpected arguments for {action}: {sorted(extra)}")
+    for key, value in arguments.items():
+        if value is None and key in spec["optional"]:
+            continue
         if not isinstance(value, str) or not value.strip():
             raise DecisionError(f"argument {key!r} must be a non-empty string")

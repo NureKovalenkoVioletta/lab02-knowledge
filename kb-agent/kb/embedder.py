@@ -76,3 +76,53 @@ class HashEmbedder:
     def embed_query(self, text: str) -> list[float]:
         self.calls += 1
         return self._vector(text)
+
+
+class Gemini2Embedder(GeminiEmbedder):
+    """П.13: gemini-embedding-2 не підтримує task_type, тип задачі задається
+    префіксом у тексті (формат із документації Gemini API):
+    запит - "task: search result | query: ...", документ - "title: ... | text: ..."."""
+
+    def __init__(self, dim: int = 768, batch_size: int = 50):
+        super().__init__("gemini-embedding-2", dim, batch_size)
+
+    def _embed(self, texts: list[str], task: str) -> list[list[float]]:
+        # Мультимодальна модель трактує список рядків як ОДИН вміст із кількома
+        # частинами і повертає один вектор, тому кожен текст надсилаємо окремо.
+        vectors: list[list[float]] = []
+        for text in texts:
+            self.calls += 1
+            response = self._client.models.embed_content(
+                model=self.model, contents=text,
+                config=types.EmbedContentConfig(output_dimensionality=self.dim))
+            vectors.append(_normalize(list(response.embeddings[0].values)))
+        return vectors
+
+    @staticmethod
+    def _title(text: str) -> str:
+        first = text.split("\n", 1)[0]
+        return first.removeprefix("Нотатка: ").strip() if first.startswith("Нотатка: ") else "none"
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return self._embed([f"title: {self._title(t)} | text: {t}" for t in texts], "")
+
+    def embed_query(self, text: str) -> list[float]:
+        return self._embed([f"task: search result | query: {text}"], "")[0]
+
+
+class ChromaDefaultEmbedder:
+    """П.13: стандартна модель Chroma all-MiniLM-L6-v2 (локально, ONNX, 384 виміри).
+    Модель завантажується один раз у ~/.cache/chroma; ключ API не потрібен."""
+
+    def __init__(self):
+        from chromadb.utils.embedding_functions import DefaultEmbeddingFunction
+        self._fn = DefaultEmbeddingFunction()
+        self.name = "all-MiniLM-L6-v2:384"
+        self.calls = 0
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        self.calls += 1
+        return [_normalize([float(x) for x in v]) for v in self._fn(texts)]
+
+    def embed_query(self, text: str) -> list[float]:
+        return self.embed_documents([text])[0]

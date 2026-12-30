@@ -55,15 +55,16 @@ def main() -> None:
     args = parser.parse_args()
     cfg = load_config()
     embedder = GeminiEmbedder(cfg.embed_model, cfg.embed_dim)
+    from .store import describe_client, make_client
+    client = make_client(cfg)                   # п.14: локально або через сервер
     if args.rebuild:
-        import chromadb
-        client = chromadb.PersistentClient(path=str(cfg.chroma_path))
         if cfg.collection in [c.name for c in client.list_collections()]:
             client.delete_collection(cfg.collection)
-    store = KnowledgeStore(embedder, cfg.collection, cfg.chroma_path)
+    store = KnowledgeStore(embedder, cfg.collection, client=client)
     started = time.perf_counter()
     report = index_vault(cfg.vault_path, store, cfg.chunk_chars)
     print(f"vault: {cfg.vault_path}")
+    print(f"chroma: {describe_client(cfg)}")
     print(f"index: {report}")
     print(f"collection '{cfg.collection}': {store.count()} chunks, "
           f"embedding calls: {embedder.calls}, "

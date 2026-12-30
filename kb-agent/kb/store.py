@@ -8,6 +8,20 @@ from .chunker import Chunk
 from .embedder import Embedder
 
 
+def make_client(cfg):
+    """П.14: HttpClient, якщо в .env задано CHROMA_HOST (сервер `chroma run`),
+    інакше PersistentClient, що відкриває каталог даних напряму."""
+    if cfg.chroma_host:
+        return chromadb.HttpClient(host=cfg.chroma_host, port=cfg.chroma_port)
+    return chromadb.PersistentClient(path=str(cfg.chroma_path))
+
+
+def describe_client(cfg) -> str:
+    if cfg.chroma_host:
+        return f"HttpClient http://{cfg.chroma_host}:{cfg.chroma_port}"
+    return f"PersistentClient {cfg.chroma_path}"
+
+
 class EmbedderMismatch(RuntimeError):
     """Колекцію побудовано іншою моделлю ембедингів: потрібна переіндексація."""
 
